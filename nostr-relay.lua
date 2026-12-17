@@ -925,15 +925,18 @@ local function handle_websocket(ws, client_ip, relay_url)
                         -- The e tag may point at an event this relay never stored.
                         local row = res:ntuples() > 0 and res[1] or nil
                         if row and tonumber(row.kind) == 1059 then
-                            local tags = cjson.decode(row.tags)
-                            if not (tags and tags[1] and tags[1][1] == "p" and tags[1][2] == ev['pubkey']) then
-                                log.error('Failed to delete event')
-                                ws:send(cjson.encode({'OK', ev['id'], false, 'Failed  to delete event'}))
-                                goto continue
+                            -- NIP-59: only a recipient may delete a gift wrap.
+                            -- Anyone else is skipped silently, exactly like an
+                            -- unknown id, so the reply does not reveal that it exists.
+                            local recipient = false
+                            for _, t in ipairs(cjson.decode(row.tags) or {}) do
+                                if t[1] == 'p' and t[2] == ev['pubkey'] then recipient = true break end
                             end
-                            exec_params([[
-                                DELETE FROM event WHERE id = $1
-                            ]], tag[2])
+                            if recipient then
+                                exec_params([[
+                                    DELETE FROM event WHERE id = $1
+                                ]], tag[2])
+                            end
                         elseif row then
                             local stored_tags = cjson.decode(row.tags)
                             if row.pubkey == ev['pubkey'] or delegated_by({tags = stored_tags}, ev['pubkey']) then
